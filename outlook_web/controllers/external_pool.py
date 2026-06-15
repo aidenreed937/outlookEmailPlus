@@ -4,6 +4,7 @@ from typing import Any
 
 from flask import jsonify, request
 
+from outlook_web.db import get_db
 from outlook_web.repositories import settings as settings_repo
 from outlook_web.security.auth import api_key_required, get_external_api_consumer
 from outlook_web.security.external_api_guard import external_api_guards
@@ -80,6 +81,66 @@ def _check_pool_access(endpoint: str):
         ),
         403,
     )
+
+
+def _load_pool_groups(provider: str | None = None) -> list[dict[str, Any]]:
+    db = get_db()
+    provider_filter = str(provider or "").strip() or None
+    group_rows = db.execute(
+        """
+        SELECT id, name, description, color
+        FROM groups
+        ORDER BY
+            CASE WHEN name = '临时邮箱' THEN 0 ELSE 1 END,
+            id
+        """
+    ).fetchall()
+    if provider_filter:
+        count_rows = db.execute(
+            """
+            SELECT group_id, provider, pool_status, COUNT(*) AS count
+            FROM accounts
+            WHERE group_id IS NOT NULL AND provider = ?
+            GROUP BY group_id, provider, pool_status
+            """,
+            (provider_filter,),
+        ).fetchall()
+    else:
+        count_rows = db.execute(
+            """
+            SELECT group_id, provider, pool_status, COUNT(*) AS count
+            FROM accounts
+            WHERE group_id IS NOT NULL
+            GROUP BY group_id, provider, pool_status
+            """
+        ).fetchall()
+
+    counts_by_group: dict[int, dict[str, Any]] = {}
+    for row in count_rows:
+        group_id = int(row["group_id"])
+        provider_key = str(row["provider"] or "")
+        status = str(row["pool_status"] or "unknown")
+        count = int(row["count"] or 0)
+        group_counts = counts_by_group.setdefault(group_id, {"pool_counts": {}, "providers": {}})
+        group_counts["pool_counts"][status] = int(group_counts["pool_counts"].get(status, 0)) + count
+        provider_counts = group_counts["providers"].setdefault(provider_key, {})
+        provider_counts[status] = int(provider_counts.get(status, 0)) + count
+
+    groups = []
+    for group in group_rows:
+        group_id = int(group["id"])
+        counts = counts_by_group.get(group_id, {"pool_counts": {}, "providers": {}})
+        groups.append(
+            {
+                "id": group_id,
+                "name": group["name"] or "",
+                "description": group["description"] or "",
+                "color": group["color"] or "",
+                "pool_counts": counts["pool_counts"],
+                "providers": counts["providers"],
+            }
+        )
+    return groups
 
 
 @api_key_required
@@ -259,6 +320,30 @@ def api_external_pool_stats():
         stats = get_pool_stats()
         _audit(endpoint, "ok", details={"snapshot": True})
         return jsonify(external_api_service.ok(stats))
+    except Exception as exc:
+        _audit(
+            endpoint,
+            "error",
+            details={"code": "INTERNAL_ERROR", "err": type(exc).__name__},
+        )
+        return jsonify(external_api_service.fail("INTERNAL_ERROR", "服务内部错误")), 500
+
+
+@api_key_required
+@external_api_guards(feature="pool_stats")
+def api_external_pool_groups():
+    endpoint = "/api/external/pool/groups"
+    disabled_resp = _check_pool_external_enabled(endpoint)
+    if disabled_resp is not None:
+        return disabled_resp
+    access_resp = _check_pool_access(endpoint)
+    if access_resp is not None:
+        return access_resp
+    provider = (request.args.get("provider") or "").strip() or None
+    try:
+        groups = _load_pool_groups(provider)
+        _audit(endpoint, "ok", details={"group_count": len(groups), "provider": provider or ""})
+        return jsonify(external_api_service.ok({"groups": groups, "count": len(groups)}))
     except Exception as exc:
         _audit(
             endpoint,

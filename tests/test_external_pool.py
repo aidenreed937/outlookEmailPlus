@@ -340,6 +340,7 @@ class ExternalPoolApiTests(unittest.TestCase):
                 "api_external_pool_claim_release",
                 "api_external_pool_claim_complete",
                 "api_external_pool_stats",
+                "api_external_pool_groups",
             },
         )
 
@@ -441,6 +442,33 @@ class ExternalPoolApiTests(unittest.TestCase):
             set(pool_counts.keys()),
             {"available", "claimed", "used", "cooldown", "frozen", "retired"},
         )
+
+    def test_external_pool_groups_returns_group_inventory_without_addresses(self):
+        client = self.app.test_client()
+        self._set_external_api_key("abc123")
+        with self.app.app_context():
+            from outlook_web.repositories import groups as groups_repo
+            from outlook_web.repositories import settings as settings_repo
+
+            settings_repo.set_setting("pool_external_enabled", "true")
+            group_id = groups_repo.add_group(f"External Pool {uuid.uuid4().hex[:8]}")
+        self._insert_pool_account(provider="outlook", group_id=group_id)
+        self._insert_pool_account(provider="outlook", pool_status="used", group_id=group_id)
+        self._insert_pool_account(provider="custom", group_id=group_id)
+
+        resp = client.get(
+            "/api/external/pool/groups?provider=outlook",
+            headers=self._auth_headers(),
+        )
+
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertTrue(data.get("success"))
+        groups = data.get("data", {}).get("groups", [])
+        group = next(item for item in groups if item.get("id") == group_id)
+        self.assertEqual(group.get("pool_counts", {}).get("available"), 1)
+        self.assertEqual(group.get("pool_counts", {}).get("used"), 1)
+        self.assertNotIn("@extpool.test", str(data))
 
     def test_external_pool_stats_returns_feature_disabled_when_switch_off(self):
         client = self.app.test_client()
