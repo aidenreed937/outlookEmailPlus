@@ -96,6 +96,7 @@ def api_external_pool_claim_random():
     caller_id = body.get("caller_id", "")
     task_id = body.get("task_id", "")
     provider = body.get("provider")
+    group_id = body.get("group_id")
     project_key = body.get("project_key")
     email_domain = body.get("email_domain")
 
@@ -104,6 +105,7 @@ def api_external_pool_claim_random():
             caller_id=caller_id,
             task_id=task_id,
             provider=provider,
+            group_id=group_id,
             project_key=project_key,
             email_domain=email_domain,
         )
@@ -111,6 +113,7 @@ def api_external_pool_claim_random():
             "account_id": account["id"],
             "email": account["email"],
             "email_domain": account.get("email_domain") or "",
+            "group_id": account.get("group_id"),
             "claim_token": account["claim_token"],
             "claimed_at": account.get("claimed_at") or "",
             "lease_expires_at": account["lease_expires_at"],
@@ -120,6 +123,7 @@ def api_external_pool_claim_random():
             "ok",
             details={
                 "provider": provider or "",
+                "group_id": group_id or "",
                 "project_key": project_key or "",
                 "email_domain": email_domain or "",
                 "account_id": data["account_id"],

@@ -83,7 +83,13 @@ class ExternalPoolApiTests(unittest.TestCase):
 
             settings_repo.set_setting(setting_key, "true" if enabled else "false")
 
-    def _insert_pool_account(self, *, provider: str = "outlook", pool_status: str = "available") -> int:
+    def _insert_pool_account(
+        self,
+        *,
+        provider: str = "outlook",
+        pool_status: str = "available",
+        group_id: int = 1,
+    ) -> int:
         email_addr = f"{uuid.uuid4().hex}@extpool.test"
         with self.app.app_context():
             from outlook_web.db import get_db
@@ -101,7 +107,7 @@ class ExternalPoolApiTests(unittest.TestCase):
                     "pw",
                     "cid-test",
                     "rt-test",
-                    1,
+                    group_id,
                     "active",
                     "outlook",
                     provider,
@@ -240,6 +246,57 @@ class ExternalPoolApiTests(unittest.TestCase):
         self.assertIn("account_id", payload)
         self.assertIn("claim_token", payload)
         self.assertIn("lease_expires_at", payload)
+
+    def test_external_pool_claim_random_filters_by_group_id(self):
+        client = self.app.test_client()
+        self._set_external_api_key("abc123")
+        with self.app.app_context():
+            from outlook_web.repositories import settings as settings_repo
+
+            settings_repo.set_setting("pool_external_enabled", "true")
+        self._insert_pool_account(provider="outlook", group_id=1)
+        target_id = self._insert_pool_account(provider="outlook", group_id=2)
+
+        resp = client.post(
+            "/api/external/pool/claim-random",
+            headers=self._auth_headers(),
+            json={
+                "caller_id": "ext-worker-01",
+                "task_id": "task-ext-group",
+                "provider": "outlook",
+                "group_id": 2,
+            },
+        )
+
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.get_json().get("data", {})
+        self.assertEqual(payload.get("account_id"), target_id)
+        self.assertEqual(payload.get("group_id"), 2)
+
+    def test_external_pool_claim_random_rejects_invalid_group_id(self):
+        client = self.app.test_client()
+        self._set_external_api_key("abc123")
+        with self.app.app_context():
+            from outlook_web.repositories import settings as settings_repo
+
+            settings_repo.set_setting("pool_external_enabled", "true")
+        self._insert_pool_account(provider="outlook")
+
+        resp = client.post(
+            "/api/external/pool/claim-random",
+            headers=self._auth_headers(),
+            json={
+                "caller_id": "ext-worker-01",
+                "task_id": "task-ext-group-invalid",
+                "provider": "outlook",
+                "group_id": "bad",
+            },
+        )
+
+        self.assertEqual(resp.status_code, 400)
+        data = resp.get_json()
+        self.assertFalse(data.get("success"))
+        self.assertEqual(data.get("code"), "GROUP_ID_INVALID")
 
     def test_external_pool_post_does_not_require_csrf(self):
         client = self.app.test_client()

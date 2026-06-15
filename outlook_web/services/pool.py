@@ -108,6 +108,18 @@ def _validate_email_domain(email_domain: Optional[str]) -> Optional[str]:
     return d
 
 
+def _validate_group_id(group_id: Optional[int]) -> Optional[int]:
+    if group_id is None:
+        return None
+    try:
+        value = int(group_id)
+    except (TypeError, ValueError) as exc:
+        raise PoolServiceError("group_id 必须为正整数", "group_id_invalid") from exc
+    if value <= 0:
+        raise PoolServiceError("group_id 必须为正整数", "group_id_invalid")
+    return value
+
+
 def _read_settings_via_conn(conn) -> dict:
     """在独立连接场景下直接从 settings 表读取池相关配置。"""
     rows = conn.execute(
@@ -150,12 +162,14 @@ def claim_random(
     caller_id: str,
     task_id: str,
     provider: Optional[str] = None,
+    group_id: Optional[int] = None,
     project_key: Optional[str] = None,
     email_domain: Optional[str] = None,
 ) -> dict:
     _validate_caller_id(caller_id)
     _validate_task_id(task_id)
     provider = _validate_provider(provider)
+    group_id = _validate_group_id(group_id)
     project_key = _validate_project_key(project_key)
     email_domain = _validate_email_domain(email_domain)
 
@@ -172,6 +186,7 @@ def claim_random(
                 task_id=task_id,
                 lease_seconds=default_lease,
                 provider=provider,
+                group_id=group_id,
                 project_key=project_key,
                 email_domain=email_domain,
             )
